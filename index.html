@@ -673,7 +673,7 @@ $('roleBtn').onclick=()=>{if(isAdmin()){ADMIN_PW='';lsSet(PW_KEY,'');role='viewe
   modal(`<h3 style="margin-top:0">Admin login</h3><p class="muted" style="font-size:12px">Admin can encode grades, import data, and change settings. The password is checked on the server.</p>
     <input type="password" id="mPass" placeholder="Password" style="width:100%"><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn sm" onclick="closeModal()">Cancel</button><button class="btn sm pri" id="mGo">Log in</button></div>`);
   const go_=async()=>{const pw=$('mPass').value;if(!pw)return;if(!sheetUrl)return toast('Admin login needs the Google Sheet connection');$('mGo').disabled=true;$('mGo').textContent='Checking…';
-    try{const j=await api('login',{password:pw});ADMIN_PW=pw;lsSet(PW_KEY,pw);role='admin';mustChange=!!j.mustChange;closeModal();applyRole();toast('Admin mode');await pullRemote(false);askPassChange()}
+    try{const j=await api('login',{password:pw});ADMIN_PW=pw;lsSet(PW_KEY,pw);role='admin';mustChange=!!j.mustChange;closeModal();applyRole();toast('Admin mode');await pullRemote(false);askPassChange();autoRefresh()} // pull the other tools right away, not 10 min later
     catch(e){toast(e.authError?'Wrong password':(e.message||'Could not reach the sheet'));if($('mGo')){$('mGo').disabled=false;$('mGo').textContent='Log in'}}};
   $('mGo').onclick=go_;$('mPass').onkeydown=e=>{if(e.key==='Enter')go_()};setTimeout(()=>$('mPass')&&$('mPass').focus(),50)};
 function askPassChange(){if(!isAdmin()||!mustChange)return;
@@ -1501,7 +1501,7 @@ function renderSet(){
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const t=S.ts.find(x=>x.id===b.dataset.del);modalConfirm(`Delete ${t.name} and all their grades?`,()=>{
     S.ts=S.ts.filter(x=>x.id!==t.id);Object.keys(S.records).forEach(k=>{if(k.endsWith('|'+t.id))delete S.records[k]});save();fillRegions();renderSet();toast('Deleted')})});
   $('sExpAll').onclick=()=>exportCsv();
-  $('sBackup').onclick=()=>download('TS_POSM_KPI_backup_'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S,null,1),'application/json');
+  $('sBackup').onclick=()=>download('TS_POSM_KPI_backup_'+manilaToday()+'.json',JSON.stringify(S,null,1),'application/json');
   $('sRestore').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const x=JSON.parse(await f.text());if(!x.ts||!x.records)throw 0;S=normalizeState(x);save();fillRegions();render();toast('Backup restored')}catch(_){toast('Invalid backup file')}};
   $('sReset').onclick=()=>modalConfirm('Delete ALL Trade Supervisors and grades? Settings and connected tools are kept. Download a Backup first if unsure.',()=>{S.ts=[];S.records=Object.fromEntries(Object.entries(S.records).filter(([k])=>k.endsWith('|'+LOCK_MARK)));delete S.records[TS_LIST_META];save();fillRegions();render();toast('All TS & grades cleared')});
 }
@@ -1612,7 +1612,7 @@ async function slideBlob(){
     return await new Promise(r=>cv.toBlob(r,"image/png"));}
   finally{host.remove();}
 }
-function slideName(){return "ts_posm_kpi_slide_"+new Date().toISOString().slice(0,10)+".png";}
+function slideName(){return "ts_posm_kpi_slide_"+manilaToday()+".png";}
 async function withBusy(btn,fn){btn.disabled=true;const t=btn.textContent;btn.textContent="Preparing…";try{await fn();}finally{btn.disabled=false;btn.textContent=t;}}
 $("slidePng").onclick=()=>withBusy($("slidePng"),async()=>{
   let blob;try{blob=await slideBlob();}catch(e){toast("Could not render the image. Use Print or save PDF instead.");return;}
