@@ -776,8 +776,6 @@ function renderDash(){
   const repSum=graded.reduce((s,x)=>s+n(x.r.reported),0);const st=[['Target',sumA('required')],['Complete',sumA('complete')],['+ No POSM Stock',sumA('deployed')],...(repSum?[['Reported w/ proof',repSum]]:[])];
   const ags=[...new Set(graded.map(x=>x.t.agency||'No agency'))].map(a=>{const g=graded.filter(x=>(x.t.agency||'No agency')===a);return {a,v:avg(g.map(x=>x.c.final)),c:g.length,tot:list.filter(t=>(t.agency||'No agency')===a).length,dep:(()=>{let q=0,d=0;g.forEach(x=>{q+=x.c.a.required;d+=Math.min(x.c.a.deployed,x.c.a.required)});return q?d/q:null})()}}).sort((a,b)=>b.v-a.v);
   const mx=Math.max(1,...st.map(s=>s[1]));
-  const medal=['#eab308','#cbd5e1','#d08b4c'];
-  const pod=[ranked[1],ranked[0],ranked[2]];
   const locked=isLockedKey(m);
   $('v-dash').innerHTML=`${periodBanner(m)}
   ${!S.ts.length?`<div class="card" style="margin-bottom:14px;border-color:var(--accent)"><h3 style="color:var(--accent)">Welcome — let's add your Trade Supervisors</h3>
@@ -1054,11 +1052,10 @@ function renderImp(){
     <label class="muted" style="font-size:12px">Apps Script Web App URL</label>
     ${CONFIG.KPI_SHEET_URL?`<div class="flag green" style="margin-top:4px">Online mode: URL is set inside the file (CONFIG) — every device syncs automatically.</div><input id="gUrl" type="hidden" value="${esc(sheetUrl)}"><button id="gSave" class="hidden"></button>`:`<div class="row" style="margin-top:4px"><input id="gUrl" value="${esc(sheetUrl)}" placeholder="https://script.google.com/macros/s/…/exec" style="flex:1;min-width:200px"><button class="btn sm pri" id="gSave">Connect</button></div>`}
     <div class="row" style="margin-top:10px"><button class="btn sm" id="gPull" ${sheetUrl?'':'disabled'}>Pull now</button><button class="btn sm" id="gPush" ${sheetUrl?'':'disabled'}>Push now</button><button class="btn sm danger" id="gOff" ${sheetUrl&&!CONFIG.KPI_SHEET_URL?'':'disabled'}>Disconnect</button><span class="sync ${syncState.cls}" id="gStat">${syncState.txt}</span></div>
-    <h3 style="margin-top:16px">Setup (one time, ~3 minutes)</h3>
-    <ol class="steps"><li>Create a new Google Sheet, e.g. <b>RMAS TS POSM KPI DB</b>.</li><li>Extensions → Apps Script → delete the sample code, paste <b>Code.gs</b> (button below) → Save.</li>
+    ${CONFIG.KPI_SHEET_URL?'':`<h3 style="margin-top:16px">Setup (one time, ~3 minutes)</h3>
+    <ol class="steps"><li>Create a new Google Sheet, e.g. <b>RMAS TS POSM KPI DB</b>.</li><li>Extensions → Apps Script → delete the sample code, paste <b>KPI-Grading-Code.gs</b> (in the VS-TS-GRADING project folder) → Save.</li>
       <li>Deploy → New deployment → type <b>Web app</b> → Execute as <b>Me</b>, Who has access <b>Anyone</b> → Deploy → Authorize. (Updating later: Manage deployments → Edit → <b>New version</b>, so the URL stays the same.)</li><li>Copy the Web App URL (ends in <code>/exec</code>), paste it above, click <b>Connect</b>.</li>
-      <li>The sheet gets a <b>KPI_DATA</b> tab (tool storage — don't edit) and a readable <b>GRADES</b> tab you can use for reports / pivot tables.</li></ol>
-    <button class="btn sm" id="gCode">Download Code.gs</button>
+      <li>The sheet gets a <b>KPI_DATA</b> tab (tool storage — don't edit) and a readable <b>GRADES</b> tab you can use for reports / pivot tables.</li></ol>`}
    </div></div>`;
   $('iTpl').onclick=()=>{const t0=S.ts[0]||{name:'Juan Dela Cruz',region:'NCR'};download('KPI_import_template.csv',toCsv([Object.keys(COLS).filter(k=>!['month','ts','bu','region','status'].includes(k)).reduce((a,k)=>(a.push(COL_LABEL[k]),a),['DATE','REGION','TRADE SUPERVISOR','BU']),
     [todayYmd(),t0.region,t0.name,'AV',20,16,2,6,5,4,4,4,17,10,9,4,4],[todayYmd(),t0.region,t0.name,'HA',12,10,1,'','','','','','','','','','']]),'text/csv')};
@@ -1070,7 +1067,6 @@ function renderImp(){
     pullRemote(true).then(()=>{if(view==='imp')renderImp()})};
   $('gPull').onclick=()=>pullRemote(true);$('gPush').onclick=()=>pushRemote(true);
   $('gOff').onclick=()=>{sheetUrl='';lsSet(URL_KEY,'');setSync('','Offline');renderImp();toast('Disconnected — offline mode')};
-  $('gCode').onclick=()=>download('Code.gs',CODE_GS,'text/plain');
   $('depSave').onclick=async()=>{S.sources.deploymentUrl=$('depUrl').value.trim();save();if(!S.sources.deploymentUrl){renderImp();return toast('POSM Execution disconnected')}
     $('depRes').innerHTML='<div class="flag blue" style="margin-top:0">Testing connection…</div>';
     try{const d=await fetchDeployments();const ts=new Set(d.records.map(r=>r.ts.trim().toLowerCase()));renderImp();
@@ -1122,8 +1118,8 @@ const manilaYmd=at=>{const t=Date.parse(at);return isNaN(t)?'':new Date(t+8*3600
 const EXEC_FROM_OVERRIDE={'2026-11':'2026-11-03','2026-12':'2026-12-01'};
 function execWindow(){const ym=workCycle();return {ym,from:EXEC_FROM_OVERRIDE[ym]||cycleStart(ym),to:cycleEnd(ym)}}
 async function fetchDeployments(){const u=S.sources.deploymentUrl;if(!u)throw new Error('No POSM Execution URL');
-  const r=await fetch(u+(u.includes('?')?'&':'?')+'t='+Date.now());const d=await r.json();if(!d||d.ok===false||!Array.isArray(d.reports))throw new Error(d&&d.error?d.error:'Unexpected response from the Execution dashboard');
-  const W=execWindow();const inWin=d.reports.filter(x=>{const y=manilaYmd(x.at);return y&&y>=W.from&&y<=W.to});
+  const W=execWindow();
+  const r=await fetch(u+(u.includes('?')?'&':'?')+'from='+W.from+'&t='+Date.now());const d=await r.json();if(!d||d.ok===false||!Array.isArray(d.reports))throw new Error(d&&d.error?d.error:'Unexpected response from the Execution dashboard');const inWin=d.reports.filter(x=>{const y=manilaYmd(x.at);return y&&y>=W.from&&y<=W.to});
   const byStore={};
   [...inWin].sort((a,b)=>String(a.at).localeCompare(String(b.at))).forEach(x=>{const k=String(x.store||'').trim().toUpperCase();if(!k)return;
     const cur=byStore[k]=byStore[k]||{m:{}};cur.ts=x.ts||cur.ts;cur.region=x.region||cur.region;cur.store=x.store;cur.at=x.at;
@@ -1253,245 +1249,7 @@ async function pullRemote(manual){if(!sheetUrl)return;if(!manual&&pushing)return
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pullRemote(false)});
 setInterval(()=>{if(document.visibilityState==='visible')pullRemote(false)},120000);
 
-const CODE_GS=`/**
- * VaultSync — TS POSM KPI Grading backend (Google Apps Script) — SECURED VERSION
- *
- * What changed (security):
- *  - The Admin password is checked HERE on the server, not in the browser.
- *    It is stored only as a salted hash in Script Properties — never in the sheet data.
- *  - Reading grades needs either the Admin password or the TS View Key
- *    (the TS link looks like  .../VS-TS-GRADING/?key=kpi-xxxxxxxxxx).
- *  - Saving grades and settings needs the Admin password.
- *  - With the View Key, a TS can only acknowledge / dispute a grade — nothing else.
- *
- * First run: your current Admin password keeps working, but CHANGE IT in Settings right away,
- * because the old version stored it where anyone could read it.
- *
- * Deploy: Deploy > Manage deployments > (pencil) Edit > Version: New version > Deploy.
- * (Editing the existing deployment keeps the same /exec URL, so the page keeps working.)
- * Access stays: Execute as Me, Who has access: Anyone.
- */
-const DATA_SHEET = 'KPI_DATA';   // tool storage (do not edit)
-const VIEW_SHEET = 'GRADES';     // readable table for reports
-const CHUNK = 40000;
-const MIN_PASS = 6;
 
-/* ============================== ENTRY POINTS ============================== */
-
-function doGet(e) {
-  try {
-    const p = (e && e.parameter) || {};
-    setup_();
-    const who = auth_(p.key, null);
-    if (!who) return out_({ ok: false, error: 'No access key. Please open the latest link from RMAS (it ends with ?key=...).' });
-    return out_({ ok: true, data: strip_(load_()), isAdmin: false });
-  } catch (err) { return out_({ ok: false, error: String(err) }); }
-}
-
-function doPost(e) {
-  let body;
-  try { body = JSON.parse(e.postData.contents); }
-  catch (err) { return out_({ ok: false, error: 'Bad request' }); }
-  try {
-    setup_();
-    const action = String(body.action || '');
-    const who = auth_(body.key, body.password);   // 'admin', 'viewer' or null
-
-    // Password given but wrong: slow down guessing, then refuse.
-    if (body.password && who !== 'admin') {
-      Utilities.sleep(1500);
-      return out_({ ok: false, error: 'Wrong admin password', authError: true });
-    }
-
-    if (action === 'login') {
-      if (who !== 'admin') return out_({ ok: false, error: 'Wrong admin password', authError: true });
-      return out_({ ok: true, mustChange: mustChange_() });
-    }
-
-    if (!who) return out_({ ok: false, error: 'No access key. Please open the latest link from RMAS (it ends with ?key=...).', keyError: true });
-
-    if (action === 'load') {
-      return out_({ ok: true, data: strip_(load_()), isAdmin: who === 'admin', mustChange: who === 'admin' ? mustChange_() : false });
-    }
-
-    if (action === 'ack') return withLock_(function () { return ack_(body); });
-
-    // ---------- everything below is Admin only ----------
-    if (who !== 'admin') return out_({ ok: false, error: 'Admin only', authError: true });
-
-    if (action === 'save') {
-      return withLock_(function () {
-        const incoming = body.data || {};
-        delete incoming.adminPass;
-        const merged = mergeState(load_(), incoming);
-        delete merged.adminPass;
-        save_(merged);
-        if (Array.isArray(body.rows)) writeView_(body.rows);
-        return out_({ ok: true, savedAt: new Date().toISOString(), data: strip_(merged) });
-      });
-    }
-
-    if (action === 'changePassword') {
-      const np = String(body.newPassword || '');
-      if (np.length < MIN_PASS) return out_({ ok: false, error: 'Password must be at least ' + MIN_PASS + ' characters' });
-      if (/^admin\\d*$/i.test(np)) return out_({ ok: false, error: 'Please choose a less obvious password' });
-      setPass_(np);
-      PropertiesService.getScriptProperties().deleteProperty('PASS_TEMP');
-      return out_({ ok: true });
-    }
-
-    if (action === 'getViewKey') return out_({ ok: true, key: props_().getProperty('VIEW_KEY') });
-
-    if (action === 'newViewKey') {
-      const k = newKey_();
-      props_().setProperty('VIEW_KEY', k);
-      return out_({ ok: true, key: k });
-    }
-
-    return out_({ ok: false, error: 'Unknown action' });
-  } catch (err) {
-    return out_({ ok: false, error: String(err) });
-  }
-}
-
-/* ============================== ACCESS ============================== */
-
-function props_() { return PropertiesService.getScriptProperties(); }
-
-// One-time setup: move the password out of the sheet data and create the TS View Key.
-function setup_() {
-  const p = props_();
-  if (p.getProperty('ADMIN_HASH') && p.getProperty('VIEW_KEY')) return;
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try {
-    if (!p.getProperty('ADMIN_HASH')) {
-      const data = load_();
-      const current = (data && data.adminPass) ? String(data.adminPass) : 'admin123';
-      setPass_(current);
-      p.setProperty('PASS_TEMP', '1');             // old password was readable by anyone — must be changed
-      if (data && 'adminPass' in data) { delete data.adminPass; save_(data); }
-    }
-    if (!p.getProperty('VIEW_KEY')) p.setProperty('VIEW_KEY', newKey_());
-  } finally { lock.releaseLock(); }
-}
-
-function auth_(key, password) {
-  const p = props_();
-  if (password) {
-    const salt = p.getProperty('ADMIN_SALT') || '';
-    if (hash_(salt + String(password)) === p.getProperty('ADMIN_HASH')) return 'admin';
-    return null;
-  }
-  if (key && String(key) === p.getProperty('VIEW_KEY')) return 'viewer';
-  return null;
-}
-
-function setPass_(pass) {
-  const salt = Utilities.getUuid();
-  props_().setProperties({ ADMIN_SALT: salt, ADMIN_HASH: hash_(salt + pass) });
-}
-
-function mustChange_() { return props_().getProperty('PASS_TEMP') === '1'; }
-
-function hash_(s) {
-  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
-    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
-}
-
-function newKey_() {
-  return 'kpi-' + Utilities.getUuid().replace(/-/g, '').slice(0, 14);
-}
-
-/* ============================== TS ACKNOWLEDGMENT ============================== */
-
-// A TS (View Key) can only set the acknowledgment of one existing grade.
-function ack_(body) {
-  const rk = String(body.rk || '');
-  const status = String(body.status || '');
-  const comment = String(body.comment || '').slice(0, 500);
-  if (status !== 'acknowledged' && status !== 'disputed') return out_({ ok: false, error: 'Invalid status' });
-  if (status === 'disputed' && !comment.trim()) return out_({ ok: false, error: 'Please write the reason for the dispute' });
-  const data = load_();
-  if (!data || !data.records || !data.records[rk]) return out_({ ok: false, error: 'Grade not found — please refresh the page' });
-  const now = new Date().toISOString();
-  data.records[rk].ack = { status: status, comment: comment, at: now };
-  data.records[rk].updated = now;
-  save_(data);
-  return out_({ ok: true, data: strip_(data) });
-}
-
-/* ============================== STORAGE ============================== */
-
-function withLock_(fn) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try { return fn(); } finally { lock.releaseLock(); }
-}
-
-function strip_(data) {
-  if (!data) return data;
-  const c = Object.assign({}, data);
-  delete c.adminPass;
-  return c;
-}
-
-function sheet_(name) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  return ss.getSheetByName(name) || ss.insertSheet(name);
-}
-
-function load_() {
-  const sh = sheet_(DATA_SHEET);
-  const n = sh.getLastRow();
-  if (!n) return null;
-  const txt = sh.getRange(1, 1, n, 1).getValues().map(function (r) { return String(r[0]).slice(1); }).join('');
-  return txt ? JSON.parse(txt) : null;
-}
-
-function save_(data) {
-  const sh = sheet_(DATA_SHEET);
-  const s = JSON.stringify(data);
-  const rows = [];
-  for (let i = 0; i < s.length; i += CHUNK) rows.push(['x' + s.slice(i, i + CHUNK)]); // 'x' prefix keeps cells as plain text
-  sh.clear();
-  if (rows.length) sh.getRange(1, 1, rows.length, 1).setValues(rows);
-}
-
-function writeView_(rows) {
-  const sh = sheet_(VIEW_SHEET);
-  sh.clear();
-  if (!rows.length) return;
-  const w = Math.max.apply(null, rows.map(function (r) { return r.length; }));
-  const data = rows.map(function (r) { const x = r.slice(); while (x.length < w) x.push(''); return x; });
-  sh.getRange(1, 1, data.length, w).setValues(data);
-  sh.getRange(1, 1, 1, w).setFontWeight('bold').setBackground('#0e2733').setFontColor('#ffffff');
-  sh.setFrozenRows(1);
-}
-
-// Merge with what other devices saved (newest edit wins per record / TS; deletions kept)
-function mergeState(a, b) {
-  if (!a || !a.records) return b; if (!b || !b.records) return a;
-  const str = function (v) { return String(v || ''); }; const o = {};
-  const base = str(a.settingsUpdated) >= str(b.settingsUpdated) ? a : b;
-  ['weights', 'grades', 'deductions', 'sources', 'buMap', 'settingsUpdated'].forEach(function (k) { o[k] = base[k]; });
-  const tomb = function (x, y) { const t = Object.assign({}, x || {}); Object.keys(y || {}).forEach(function (k) { if (!t[k] || str(y[k]) > str(t[k])) t[k] = y[k]; }); return t; };
-  o.deleted = tomb(a.deleted, b.deleted); o.deletedTs = tomb(a.deletedTs, b.deletedTs);
-  o.records = {}; Object.keys(Object.assign({}, a.records, b.records)).forEach(function (k) {
-    const x = a.records[k], y = b.records[k];
-    const r = !x ? y : !y ? x : (str(x.updated) >= str(y.updated) ? x : y);
-    if (o.deleted[k] && str(o.deleted[k]) >= str(r.updated)) return; o.records[k] = r;
-  });
-  const m = {}; (a.ts || []).concat(b.ts || []).forEach(function (t) { const c = m[t.id]; if (!c || str(t.updated) > str(c.updated)) m[t.id] = t; });
-  o.ts = Object.keys(m).map(function (id) { return m[id]; }).filter(function (t) { return !(o.deletedTs[t.id] && str(o.deletedTs[t.id]) >= str(t.updated)); });
-  return o;
-}
-
-function out_(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-}
-
-`;
 
 /* =====================================================================
    SETTINGS
