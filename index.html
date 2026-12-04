@@ -428,7 +428,7 @@ function tsAt(m,t){if(!isLockedKey(m))return t;const s=((S.records[TS_SNAP_META]
 /* ---- Inventory TS list starts with the December 2026 grading month ----
    On Dec 4, 2026 an older page applied the Inventory TS list in the middle of November: 15 TS spelled differently
    there got a new empty TS and their graded TS was hidden. INV_FIX_* marks that sync so it can be undone. */
-const INV_TS_FROM='2026-12', INV_FIX_AT='2026-12-04T11:00:00.000Z', INV_FIX_END='2026-12-07T00:00:00.000Z';
+const INV_TS_FROM='2026-12', INV_FIX_AT='2026-12-04T11:03:00.000Z', INV_FIX_END='2026-12-04T11:05:00.000Z';
 function tsHasGrades(t){const s='|'+t.id;return Object.keys(S.records).some(k=>k.endsWith(s))}
 const nmToks=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().split(/[^a-z]+/).filter(w=>w.length>1);
 function nmSim(a,b){const bg=s=>{const o={};let n=0;nmToks(s).forEach(w=>{for(let i=0;i<w.length-1;i++){const k=w.slice(i,i+2);o[k]=(o[k]||0)+1;n++}});return [o,n]};
@@ -445,6 +445,24 @@ function relinkSpelling(list){const now=new Date().toISOString(),cur=new Set(lis
     t.aliases=[...new Set([...(t.aliases||[]),name])];delete t.inactive;t.updated=now;
     if(hit&&!hit.inactive){hit.inactive=true;hit.updated=now}n++});
   return n}
+let tsApplyNow=false;   // set by "Include now": the next pull applies the Inventory TS list to the open month
+const PENDING_LABELS=[['add','New TS'],['ren','Renamed'],['reg','Region changed'],['sto','Store count changed'],['off','Removed from Inventory (hidden)']];
+function pendingTsText(p){return PENDING_LABELS.filter(([k])=>p[k].length).map(([k,l])=>`${l} (${p[k].length}): ${p[k].slice(0,6).join('; ')}${p[k].length>6?' …':''}`).join('\n')}
+function pendingTsHtml(tl){if(!tl||!tl.held||!tl.pending||!tl.pending.n)return '';const p=tl.pending,mn=cycleName(workCycle());
+  return `<div class="flag" style="margin-top:8px"><b>The Inventory Tool has ${p.n} TS / store / region change(s) that are not yet in ${esc(mn)}.</b>
+    Include them now, or leave them and they start automatically when ${esc(mn)} is locked.
+    <details style="margin:6px 0"><summary>See the changes</summary>${PENDING_LABELS.filter(([k])=>p[k].length).map(([k,l])=>`<div style="font-size:12px;margin-top:4px"><b>${l} (${p[k].length}):</b> ${p[k].map(esc).join(' · ')}</div>`).join('')}</details>
+    <button class="btn sm pri" id="depApplyTs">Include now in ${esc(mn)}</button> <span class="muted" style="font-size:11.5px">Grades already given are kept.</span></div>`}
+// What the Inventory list would change in the open month (nothing is changed here).
+function pendingTsChanges(list){const seen=new Set(),p={add:[],ren:[],reg:[],sto:[],off:[]};
+  list.forEach(([name,region,agency,stores])=>{const t=findTs(name);
+    if(!t||t.inactive){p.add.push(name+' ('+region+')');if(t)seen.add(t.id);return}
+    seen.add(t.id);
+    if(t.name!==name)p.ren.push(t.name+' → '+name);
+    if(String(t.region||'')!==String(region||''))p.reg.push(name+': '+(t.region||'—')+' → '+region);
+    if(Number(t.stores||0)!==Number(stores||0))p.sto.push(name+': '+(t.stores||0)+' → '+(stores||0)+' stores')});
+  S.ts.forEach(t=>{if(!t.inactive&&!seen.has(t.id))p.off.push(t.name)});
+  p.n=p.add.length+p.ren.length+p.reg.length+p.sto.length+p.off.length;return p}
 /* ---- Official TS list = POSM Execution store master (Region / TS / Agency) ----
    Each pull reads the Execution dashboard's master store list (the same one RMAS edits there) and makes it the
    official TS list: names, regions and agencies follow it; TS not in it are hidden from the open month only. */
@@ -454,20 +472,24 @@ async function syncTsFromExecution(){const u=S.sources.deploymentUrl;if(!u)retur
   const list=tsListFromRows([['TRADE SUPERVISOR','REGION','AGENCY'],...j.stores.map(x=>[x[1],x[0],x[4]])]);if(!list||!list.length)throw new Error('No TS in the Execution store list');
   snapLocked();
   const inv=j.source==='inventory';
+  if(inv&&Array.isArray(j.tsList)){ // Inventory Tool = the only source of TS and Region (a TS with no store yet is listed too)
+    const by={};j.tsList.forEach(t=>by[t.name]=t);list.forEach(x=>{const t=by[x[0]];if(t&&t.region)x[1]=t.region;delete by[x[0]]});
+    Object.values(by).forEach(t=>{if(t.name&&!/VACANT/i.test(t.name))list.push([t.name,t.region||'Unassigned',(findTs(t.name)||{}).agency||'No agency',0])})}
   // Same TS, different spelling in the Inventory Tool: keep using the TS that has the grades.
   const relinked=inv?relinkSpelling(list):0;
-  // The Inventory TS / store list starts with the December 2026 grading month. While an earlier month
-  // (November) is still open, its TS list is kept exactly as it was: only spelling links are added.
-  if(inv&&workCycle()<INV_TS_FROM){const now=new Date().toISOString();let hid=0,back=0;
+  // A month keeps the TS / store / region list it started with until it is locked (its grades are final).
+  // Changes made in the Inventory Tool during the month are applied at the first pull of the next month,
+  // or right away when the Admin chooses "Include now" (tsApplyNow). The Inventory list starts with December 2026.
+  const force=tsApplyNow;tsApplyNow=false;
+  const wc=workCycle(),meta=(S.records[TS_LIST_META]||{}).tsList||{};
+  if(inv&&!force&&(wc<INV_TS_FROM||meta.cycle===wc)){const now=new Date().toISOString();let hid=0,back=0;
     S.ts.forEach(t=>{const u=String(t.updated||'');if(u<INV_FIX_AT||u>=INV_FIX_END)return;
       // TS with a November grade that the Dec 4 sync hid: show again
       if(t.inactive&&S.records[LIVE+'|'+t.id]){delete t.inactive;t.updated=now;back++}
       // empty TS that the Dec 4 sync added (not part of November): hide
       else if(!t.inactive&&!t.aliases?.length&&!tsHasGrades(t)){t.inactive=true;t.updated=now;hid++}});
-    return {count:list.length,held:true,relinked,hid,back,changed:!!(relinked||hid||back)}}
-  if(inv&&Array.isArray(j.tsList)){ // Inventory Tool = the only source of TS and Region (a TS with no store yet is listed too)
-    const by={};j.tsList.forEach(t=>by[t.name]=t);list.forEach(x=>{const t=by[x[0]];if(t&&t.region)x[1]=t.region;delete by[x[0]]});
-    Object.values(by).forEach(t=>{if(t.name&&!/VACANT/i.test(t.name))list.push([t.name,t.region||'Unassigned',(findTs(t.name)||{}).agency||'No agency',0])})}
+    return {count:list.length,held:true,relinked,hid,back,pending:pendingTsChanges(list),changed:!!(relinked||hid||back)}}
+  const applyCycle=inv?wc:null;
   const before=JSON.stringify(S.ts.map(t=>[t.id,t.name,t.region,t.agency,t.stores,!!t.inactive]));const old=Object.fromEntries(S.ts.map(t=>[t.id,JSON.stringify([t.name,t.region,t.agency,t.stores,!!t.inactive])]));
   // Same person under an older name: link it to the current name so their grades continue.
   if(inv){const nowName={};list.forEach(x=>nowName[nameKey(x[0])]=x[0]);
@@ -477,8 +499,9 @@ async function syncTsFromExecution(){const u=S.sources.deploymentUrl;if(!u)retur
   const r=applyTsList(list,inv?'Inventory Tool TS list':'POSM Execution store list',S.records[TS_LIST_META]?.tsList?.at);
   const now=new Date().toISOString();S.ts.forEach(t=>{if(old[t.id]!==JSON.stringify([t.name,t.region,t.agency,t.stores,!!t.inactive]))t.updated=now});
   const changed=before!==JSON.stringify(S.ts.map(t=>[t.id,t.name,t.region,t.agency,t.stores,!!t.inactive]));
+  if(applyCycle)S.records[TS_LIST_META].tsList.cycle=applyCycle;   // this month's TS list is now set; held until the month is locked
   if(changed||!S.records[TS_LIST_META].updated){S.records[TS_LIST_META].tsList.at=now;S.records[TS_LIST_META].updated=now}
-  return Object.assign(r,{count:list.length,changed})}
+  return Object.assign(r,{count:list.length,changed,cycle:applyCycle})}
 // Apply the built-in WK42 list once (only when no newer list was uploaded). Runs on fresh data only, like autoLock.
 function ensureTsList(){if(sheetUrl&&!remoteOk)return false;const m=S.records[TS_LIST_META];if(m&&m.tsList&&String(m.tsList.at)>=TS_LIST_EMBED_AT)return false;
   const r=applyTsList(TS_LIST_WK42,'WK42 TS store list',TS_LIST_EMBED_AT);save();fillRegions();toast(`TS list updated (WK42): ${TS_LIST_WK42.length} TS`+(r.off?`, ${r.off} hidden`:''));return true}
@@ -1138,11 +1161,17 @@ async function pullDeployments(m,manual,confirmed){
     const res=applyGroups(list,'POSM Execution',{respectManual:true,addNew:false,alsoClear:['Deployment KPI Tool'],extra:(r,x)=>{const a=JSON.stringify(r.depStores||[]),b=JSON.stringify(x.stores);r.depStores=x.stores;return a!==b}});
     depUnknown=list.filter(x=>res.skipped.includes(x.name)).map(x=>({name:x.name,region:x.region}));
     let summary=`${d.stores} stores visited ${d.window.from} to ${d.window.to} · ${d.records.length} scored models (${counts.complete} Complete, ${counts.fullDep} No POSM Stock, ${counts.incomplete} Incomplete) → ${res.upd} TS updated${res.added?`, ${res.added} new TS added`:''}${ren?`, ${ren} TS renamed`:''}${res.kept?`, ${res.kept} manual value(s) kept`:''}${res.skip?`, ${res.skip} TS not in the official TS list`:''}${noBU?`, ${noBU} row(s) with unknown BU`:''}`;
-    const tlTxt=tl&&tl.held?` · TS list kept for ${cycleName(workCycle())} (the Inventory TS list starts with ${cycleName(INV_TS_FROM)})${tl.relinked?`, ${tl.relinked} spelling(s) linked`:''}${tl.back?`, ${tl.back} TS shown again`:''}${tl.hid?`, ${tl.hid} new TS kept for ${cycleName(INV_TS_FROM)}`:''}`
-      :tl?` · TS list from the Inventory Tool: ${tl.count} TS${tl.add?`, ${tl.add} added`:''}${tl.upd?`, ${tl.upd} updated (region/agency)`:''}${tl.off?`, ${tl.off} hidden (not in the Inventory list)`:''}`:(tlErr?` · TS list not updated: ${tlErr}`:'');
+    const nextM=cycleName(ymAdd(workCycle(),1)<INV_TS_FROM?INV_TS_FROM:ymAdd(workCycle(),1));
+    const tlTxt=tl&&tl.held?` · TS / store / region list kept for ${cycleName(workCycle())} until it is locked (Inventory changes start ${nextM})${tl.relinked?`, ${tl.relinked} spelling(s) linked`:''}${tl.back?`, ${tl.back} TS shown again`:''}${tl.hid?`, ${tl.hid} new TS kept for ${nextM}`:''}`
+      :tl?` · TS list from the Inventory Tool${tl.cycle?` for ${cycleName(tl.cycle)}`:''}: ${tl.count} TS${tl.add?`, ${tl.add} added`:''}${tl.upd?`, ${tl.upd} updated (region/agency)`:''}${tl.off?`, ${tl.off} hidden (not in the Inventory list)`:''}`:(tlErr?` · TS list not updated: ${tlErr}`:'');
     summary+=tlTxt;S.sources.depLastPull={month:m,at:new Date().toISOString(),summary};save();fillRegions();
     if(box)box.innerHTML=`<div class="flag ${res.skip||noBU?'':'green'}" style="margin-top:0">POSM Execution: ${summary}.
-      ${depUnknown.length?`<br>Not in the official TS list (check spelling — use Merge in Settings, or add them): ${depUnknown.slice(0,8).map(x=>esc(x.name)).join(', ')}${depUnknown.length>8?'…':''} <button class="btn sm" id="depAddTs" style="margin-left:6px">Add these ${depUnknown.length} TS &amp; pull again</button>`:''}</div>`;
+      ${depUnknown.length?`<br>Not in the official TS list (check spelling — use Merge in Settings, or add them): ${depUnknown.slice(0,8).map(x=>esc(x.name)).join(', ')}${depUnknown.length>8?'…':''} <button class="btn sm" id="depAddTs" style="margin-left:6px">Add these ${depUnknown.length} TS &amp; pull again</button>`:''}</div>
+      ${pendingTsHtml(tl)}`;
+    if(tl&&tl.held&&tl.pending&&tl.pending.n&&!box&&manual)toast(`Inventory has ${tl.pending.n} TS change(s) not yet in ${cycleName(workCycle())} — see Import & Sync`);
+    if($('depApplyTs'))$('depApplyTs').onclick=()=>{const p=tl.pending,mn=cycleName(workCycle());
+      if(!confirm(`Include the Inventory TS changes in ${mn} now?\n\n${pendingTsText(p)}\n\nGrades already given are kept. If you choose Cancel, these changes start automatically when ${mn} is locked.`))return;
+      tsApplyNow=true;pullDeployments(m,true,true)};
     if($('depAddTs'))$('depAddTs').onclick=()=>{depUnknown.forEach(x=>{ensureTs(x.name,x.region)});save();fillRegions();pullDeployments(m,true,true)};
     if(manual)toast('Deployment status pulled');renderDiag();if(!BG&&view!=='imp')render();return res}
   catch(e){if(box)box.innerHTML=`<div class="flag red" style="margin-top:0">Pull failed: ${esc(e.message)}</div>`;if(manual)toast('Pull failed: '+e.message)}}
@@ -1489,7 +1518,7 @@ function renderSet(){
   <div class="grid two mt">
    <div class="card"><h3>Trade Supervisors</h3>
      ${(()=>{const m=S.records[TS_LIST_META]?.tsList;const act=S.ts.filter(t=>!t.inactive);return `<div class="flag blue" style="margin-top:0">Official TS list: <b>${esc(m?m.label:'not set')}</b>${m?' · '+new Date(m.at).toLocaleDateString('en',{dateStyle:'medium'}):''} · ${act.length} TS (${agencies().map(a=>esc(a)+' '+act.filter(t=>(t.agency||'No agency')===a).length).join(', ')})</div>`})()}
-     ${(()=>{const inv=/^Inventory Tool/.test(S.records[TS_LIST_META]?.tsList?.label||'');return inv?`<p class="muted" style="font-size:11.5px">Trade Supervisors and Regions come from the Inventory Tool. Add, rename, move or delete them there; they show here on the next Refresh.</p>`:''})()}
+     ${(()=>{const inv=/^Inventory Tool/.test(S.records[TS_LIST_META]?.tsList?.label||'');return inv?`<p class="muted" style="font-size:11.5px">Trade Supervisors, Stores and Regions come from the Inventory Tool. Add, rename, move or delete them there. A month keeps the list it started with until it is locked (grades final); changes show here from the next month.</p>`:''})()}
      <div class="row"${/^Inventory Tool/.test(S.records[TS_LIST_META]?.tsList?.label||'')?' hidden':''} style="margin:10px 0"><label class="btn sm pri">Upload new TS store list (Excel / CSV)<input type="file" id="sTsList" accept=".xlsx,.xls,.csv" hidden></label><span class="muted" style="font-size:11.5px">Needs TRADE SUPERVISOR, REGION, AGENCY columns (one row per store). TS not in the new list are hidden; their grades are kept.</span></div>
      <div id="sTsPrev"></div>
      <div class="row"${/^Inventory Tool/.test(S.records[TS_LIST_META]?.tsList?.label||'')?' hidden':''} style="margin-bottom:10px"><input id="sTsName" placeholder="Trade Supervisor name" style="flex:1;min-width:150px"><input id="sTsRegion" placeholder="Region" list="regList" style="width:130px"><datalist id="regList">${regions().map(r=>`<option value="${esc(r)}">`).join('')}</datalist><input id="sTsAgency" placeholder="Agency" list="agList" style="width:90px"><datalist id="agList">${agencies().map(a=>`<option value="${esc(a)}">`).join('')}</datalist><button class="btn sm" id="sTsAdd">Add</button></div>
